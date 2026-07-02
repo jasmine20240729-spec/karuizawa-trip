@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>粗利 1ヶ月換算計算ツール</title>
+  <link rel="manifest" href="calc-manifest.webmanifest" />
+  <meta name="theme-color" content="#2c2c2a" />
+  <link rel="icon" type="image/png" href="calc-icon-192.png" />
+  <link rel="apple-touch-icon" href="calc-icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="粗利換算" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', sans-serif;
+      background: #f5f4f0;
+      color: #2c2c2a;
+      padding-bottom: 60px;
+    }
+
+    header {
+      background: #fff;
+      border-bottom: 1px solid #e8e6e0;
+      padding: 20px 24px 16px;
+    }
+
+    header h1 { font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
+    header p { font-size: 13px; color: #666; margin-top: 6px; line-height: 1.6; }
+
+    main {
+      max-width: 860px;
+      margin: 24px auto;
+      padding: 0 16px;
+    }
+
+    .input-area {
+      background: #fff;
+      border: 1px solid #e8e6e0;
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+
+    .input-area .label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #888;
+      letter-spacing: 0.08em;
+      margin-bottom: 8px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 260px;
+      font-size: 14px;
+      line-height: 1.7;
+      font-family: inherit;
+      padding: 12px 14px;
+      border: 1px solid #d0cec8;
+      border-radius: 8px;
+      background: #faf9f6;
+      color: #2c2c2a;
+      resize: vertical;
+    }
+
+    textarea:focus { outline: 2px solid #2c2c2a33; }
+
+    .hint {
+      font-size: 12px;
+      color: #999;
+      margin-top: 8px;
+      line-height: 1.7;
+    }
+
+    .results { display: flex; flex-direction: column; gap: 14px; }
+
+    .card {
+      background: #fff;
+      border: 1px solid #e8e6e0;
+      border-radius: 10px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .card .badge {
+      background: #2c2c2a;
+      color: #fff;
+      border-radius: 8px;
+      padding: 12px 16px;
+      text-align: center;
+      flex-shrink: 0;
+      min-width: 130px;
+    }
+
+    .card .badge .big { font-size: 22px; font-weight: 700; }
+    .card .badge .small { font-size: 11px; color: #cfcdc7; margin-top: 2px; }
+
+    .card .detail { flex: 1; min-width: 240px; }
+
+    .card .title {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .card .meta {
+      font-size: 13px;
+      color: #666;
+      line-height: 1.8;
+    }
+
+    .card .payments {
+      font-size: 12px;
+      color: #999;
+      margin-top: 6px;
+      line-height: 1.7;
+    }
+
+    .card .warn {
+      font-size: 12px;
+      color: #a35c00;
+      margin-top: 6px;
+    }
+
+    .empty {
+      text-align: center;
+      color: #999;
+      font-size: 13px;
+      padding: 30px 0;
+    }
+
+    footer.note {
+      max-width: 860px;
+      margin: 24px auto 0;
+      padding: 0 20px;
+      font-size: 12px;
+      color: #999;
+      line-height: 1.7;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>粗利 1ヶ月換算計算ツール</h1>
+    <p>下のエリアにテキストを貼り付けるだけで、案件ごとの1ヶ月換算粗利%を自動計算します。</p>
+  </header>
+
+  <main>
+    <div class="input-area">
+      <div class="label">ここに貼り付け</div>
+      <textarea id="src" placeholder="例：
+6/23仕入
+→7/7に粗利2.5%
+→7/15に粗利2.5%
+→8/25に粗利2.5%+元金"></textarea>
+      <div class="hint">
+        「◯/◯仕入」の行で新しい案件として認識します。日付は「6/23」「6月23日」どちらでもOK。<br>
+        「+元金」が付いた行を元金回収日として日数計算します（無い場合は最後の支払日を元金回収日とみなします）。
+      </div>
+    </div>
+
+    <div class="results" id="results"></div>
+  </main>
+
+  <footer class="note">
+    <p>計算式：1ヶ月換算粗利% = 粗利合計% ÷ 経過日数（仕入日→元金回収日）× 30</p>
+  </footer>
+
+  <script>
+    const DATE_RE = /(?:(\d{4})[\/年])?(\d{1,2})[\/月](\d{1,2})日?/;
+    const PCT_RE = /([\d.]+)\s*[%％]/;
+
+    function parseText(text) {
+      const deals = [];
+      let current = null;
+      let label = null;
+
+      for (const rawLine of text.split('\n')) {
+        const line = rawLine.trim();
+        if (!line) continue;
+
+        // 「例1」「案件A」など、日付を含まない見出し行はラベルとして保持
+        if (!DATE_RE.test(line)) {
+          label = line;
+          continue;
+        }
+
+        if (line.includes('仕入')) {
+          const m = line.match(DATE_RE);
+          current = {
+            label: label || null,
+            purchase: { year: m[1] ? parseInt(m[1]) : null, month: parseInt(m[2]), day: parseInt(m[3]) },
+            payments: []
+          };
+          deals.push(current);
+          label = null;
+          continue;
+        }
+
+        const dm = line.match(DATE_RE);
+        const pm = line.match(PCT_RE);
+        if (dm && pm && current) {
+          current.payments.push({
+            year: dm[1] ? parseInt(dm[1]) : null,
+            month: parseInt(dm[2]),
+            day: parseInt(dm[3]),
+            pct: parseFloat(pm[1]),
+            principal: line.includes('元金')
+          });
+        }
+      }
+      return deals;
+    }
+
+    // 年の記載がない日付列に年を割り当てる。日付は時系列で並ぶ前提で、
+    // 月が前の日付より戻ったら年をまたいだとみなす。
+    function assignYears(deal) {
+      const baseYear = deal.purchase.year || new Date().getFullYear();
+      let year = baseYear;
+      let prev = { month: deal.purchase.month, day: deal.purchase.day };
+      deal.purchase.date = new Date(year, deal.purchase.month - 1, deal.purchase.day);
+
+      for (const p of deal.payments) {
+        if (p.year) {
+          year = p.year;
+        } else if (p.month < prev.month || (p.month === prev.month && p.day < prev.day)) {
+          year++;
+        }
+        p.date = new Date(year, p.month - 1, p.day);
+        prev = { month: p.month, day: p.day };
+      }
+    }
+
+    function fmtDate(d) {
+      return (d.getMonth() + 1) + '/' + d.getDate();
+    }
+
+    function render() {
+      const resultsEl = document.getElementById('results');
+      const deals = parseText(document.getElementById('src').value);
+
+      if (deals.length === 0) {
+        resultsEl.innerHTML = '<div class="empty">貼り付けると、ここに結果が表示されます</div>';
+        return;
+      }
+
+      resultsEl.innerHTML = deals.map((deal, i) => {
+        assignYears(deal);
+
+        if (deal.payments.length === 0) {
+          return `<div class="card"><div class="detail">
+            <div class="title">${deal.label || '案件 ' + (i + 1)}</div>
+            <div class="warn">支払回の行が見つかりません（「→7/7に粗利2.5%」の形式で入力してください）</div>
+          </div></div>`;
+        }
+
+        // 元金回収日：「元金」の付いた最後の行。無ければ最後の支払日
+        const principals = deal.payments.filter(p => p.principal);
+        const noPrincipal = principals.length === 0;
+        const principalDate = noPrincipal
+          ? deal.payments[deal.payments.length - 1].date
+          : principals[principals.length - 1].date;
+
+        const relevant = deal.payments.filter(p => p.date <= principalDate);
+        const totalPct = relevant.reduce((s, p) => s + p.pct, 0);
+        const days = Math.round((principalDate - deal.purchase.date) / 86400000);
+
+        if (days <= 0) {
+          return `<div class="card"><div class="detail">
+            <div class="title">${deal.label || '案件 ' + (i + 1)}</div>
+            <div class="warn">元金回収日が仕入日以前になっています。日付を確認してください。</div>
+          </div></div>`;
+        }
+
+        const monthly = totalPct / days * 30;
+        const payList = relevant.map(p =>
+          fmtDate(p.date) + ' ' + p.pct + '%' + (p.principal ? '＋元金' : '')
+        ).join(' ／ ');
+
+        return `<div class="card">
+          <div class="badge">
+            <div class="big">${monthly.toFixed(2)}%</div>
+            <div class="small">1ヶ月換算</div>
+          </div>
+          <div class="detail">
+            <div class="title">${deal.label || '案件 ' + (i + 1)}</div>
+            <div class="meta">
+              仕入 ${fmtDate(deal.purchase.date)} → 元金回収 ${fmtDate(principalDate)}（${days}日間）<br>
+              粗利合計 ${totalPct.toFixed(2)}% ÷ ${days}日 × 30日
+            </div>
+            <div class="payments">${payList}</div>
+            ${noPrincipal ? '<div class="warn">「+元金」の記載がないため、最後の支払日を元金回収日として計算しています</div>' : ''}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    document.getElementById('src').addEventListener('input', render);
+
+    // 初期サンプル
+    document.getElementById('src').value = `例1
+6/23仕入
+→7/7に粗利2.5%
+→7/15に粗利2.5%
+→7/25に粗利2.5%
+→8/4に粗利2.5%
+→8/14に粗利2.5%
+→8/25に粗利2.5%+元金
+
+例2
+6/23仕入
+→7/7に粗利2.5%+元金
+
+例3
+6/25仕入
+→7/7に粗利3.25%
+→7/14に粗利3.25%+元金
+
+例4
+6/25仕入
+→7/4に粗利2%
+→7/11に粗利2%+元金
+
+例5
+6/25仕入
+→6/30に粗利1%
+→7/3に粗利1%
+→7/7に粗利1%+元金`;
+    render();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('calc-sw.js');
+    }
+  </script>
+</body>
+</html>
